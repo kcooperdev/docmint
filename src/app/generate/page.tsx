@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
@@ -44,6 +44,45 @@ const LOADING_MESSAGES = [
   "Minting your fresh README...",
 ];
 
+function Divider({ onDrag }: { onDrag: (dx: number) => void }) {
+  const dragging = useRef(false);
+  const lastX = useRef(0);
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragging.current = true;
+    lastX.current = e.clientX;
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragging.current) return;
+      onDrag(e.clientX - lastX.current);
+      lastX.current = e.clientX;
+    };
+    const onMouseUp = () => {
+      dragging.current = false;
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  };
+
+  return (
+    <div
+      onMouseDown={handleMouseDown}
+      className="w-1 flex-shrink-0 cursor-col-resize group relative"
+    >
+      <div className="absolute inset-y-0 -left-1 -right-1 group-hover:bg-[var(--accent)]/20 transition-colors" />
+      <div className="w-px h-full bg-[var(--border)] group-hover:bg-[var(--accent)] transition-colors mx-auto" />
+    </div>
+  );
+}
+
 function PanelToggle({
   active,
   onClick,
@@ -84,6 +123,11 @@ function GenerateContent() {
   const [showBlocks, setShowBlocks] = useState(true);
   const [showRaw, setShowRaw] = useState(true);
   const [showPreview, setShowPreview] = useState(true);
+
+  // Panel widths (px) — preview is flex-1
+  const [blocksWidth, setBlocksWidth] = useState(240);
+  const [rawWidth, setRawWidth] = useState(480);
+  const MIN_W = 140;
 
   const [analysis, setAnalysis] = useState<RepoAnalysis | null>(null);
   const [sections, setSections] = useState<ReadmeSection[]>([]);
@@ -440,11 +484,11 @@ function GenerateContent() {
                 {showBlocks && (
                   <motion.div
                     initial={{ width: 0, opacity: 0 }}
-                    animate={{ width: visiblePanelCount === 1 ? "100%" : "260px", opacity: 1 }}
+                    animate={{ width: visiblePanelCount === 1 ? "100%" : blocksWidth, opacity: 1 }}
                     exit={{ width: 0, opacity: 0 }}
                     transition={{ duration: 0.18, ease: "easeInOut" }}
-                    className="flex-shrink-0 border-r border-[var(--border)] flex flex-col overflow-hidden"
-                    style={{ minWidth: showBlocks && visiblePanelCount === 1 ? "100%" : undefined }}
+                    className="flex-shrink-0 flex flex-col overflow-hidden"
+                    style={{ width: visiblePanelCount === 1 ? "100%" : blocksWidth }}
                   >
                     <div className="h-9 border-b border-[var(--border)] flex items-center justify-between px-3 flex-shrink-0 bg-[var(--surface)]">
                       <span className="text-[10px] font-semibold text-[var(--muted)] uppercase tracking-widest">Sections</span>
@@ -459,15 +503,21 @@ function GenerateContent() {
                 )}
               </AnimatePresence>
 
+              {/* Divider 1 */}
+              {showBlocks && (showRaw || showPreview) && (
+                <Divider onDrag={(dx) => setBlocksWidth(w => Math.max(MIN_W, w + dx))} />
+              )}
+
               {/* Panel 2 — Raw editor */}
               <AnimatePresence initial={false}>
                 {showRaw && (
                   <motion.div
                     initial={{ opacity: 0, scaleX: 0.97 }}
-                    animate={{ opacity: 1, scaleX: 1 }}
+                    animate={{ opacity: 1, scaleX: 1, width: visiblePanelCount === 1 ? "100%" : rawWidth }}
                     exit={{ opacity: 0, scaleX: 0.97 }}
                     transition={{ duration: 0.15 }}
-                    className="flex-1 flex flex-col overflow-hidden border-r border-[var(--border)] min-w-0"
+                    className="flex-shrink-0 flex flex-col overflow-hidden min-w-0"
+                    style={{ width: !showPreview ? undefined : rawWidth, flex: !showPreview ? 1 : undefined }}
                   >
                     <div className="h-9 border-b border-[var(--border)] flex items-center gap-2 px-3 flex-shrink-0 bg-[var(--surface)]">
                       <div className="flex gap-1.5">
@@ -499,6 +549,11 @@ function GenerateContent() {
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {/* Divider 2 */}
+              {showRaw && showPreview && (
+                <Divider onDrag={(dx) => setRawWidth(w => Math.max(MIN_W, w + dx))} />
+              )}
 
               {/* Panel 3 — Preview */}
               <AnimatePresence initial={false}>
