@@ -16,8 +16,6 @@ import {
   Loader2,
   ChevronLeft,
   Settings2,
-  PanelLeft,
-  PanelRight,
   Code2,
   Eye,
   Layers,
@@ -213,7 +211,7 @@ function GenerateContent() {
   const visiblePanelCount = [showBlocks, showRaw, showPreview].filter(Boolean).length;
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] flex flex-col" style={{ fontFamily: "var(--font-sans)" }}>
+    <div className="h-screen bg-[var(--bg)] flex flex-col overflow-hidden" style={{ fontFamily: "var(--font-sans)" }}>
 
       {/* Top bar */}
       <header className="border-b border-[var(--border)] h-11 flex items-center gap-3 px-3 flex-shrink-0 bg-[var(--surface)]">
@@ -482,21 +480,21 @@ function GenerateContent() {
                         <span className="ml-auto text-[10px] text-[var(--muted)] italic">unsaved edits</span>
                       )}
                     </div>
-                    <div className="flex flex-1 min-h-0 overflow-hidden">
-                      {/* Line numbers */}
-                      <div className="flex-shrink-0 w-10 bg-[var(--bg)] border-r border-[var(--border)] overflow-hidden select-none py-3">
+                    <div className="flex flex-1 min-h-0 overflow-hidden relative">
+                      <textarea
+                        value={markdown}
+                        onChange={(e) => handleRawChange(e.target.value)}
+                        className="flex-1 bg-[var(--bg)] text-[var(--muted)] text-xs font-mono leading-[1.6rem] pl-12 pr-3 py-3 resize-none focus:outline-none min-w-0 overflow-y-auto"
+                        spellCheck={false}
+                      />
+                      {/* Line numbers — absolute so they scroll with textarea via pointer events */}
+                      <div className="absolute left-0 top-0 w-10 bg-[var(--bg)] border-r border-[var(--border)] select-none pointer-events-none py-3 overflow-hidden h-full">
                         {markdown.split("\n").map((_, i) => (
-                          <div key={i} className="text-[10px] text-[var(--muted-2)] font-mono text-right pr-2.5 leading-[1.6rem]">
+                          <div key={i} className="text-[10px] text-[var(--muted-2)] font-mono text-right pr-2 leading-[1.6rem]">
                             {i + 1}
                           </div>
                         ))}
                       </div>
-                      <textarea
-                        value={markdown}
-                        onChange={(e) => handleRawChange(e.target.value)}
-                        className="flex-1 bg-[var(--bg)] text-[var(--muted)] text-xs font-mono leading-[1.6rem] p-3 resize-none focus:outline-none min-w-0"
-                        spellCheck={false}
-                      />
                     </div>
                   </motion.div>
                 )}
@@ -540,7 +538,7 @@ export default function GeneratePage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[var(--bg)] flex items-center justify-center">
+        <div className="h-screen bg-[var(--bg)] flex items-center justify-center">
           <Loader2 size={18} className="text-[var(--accent)] animate-spin" />
         </div>
       }
