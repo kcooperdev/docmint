@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
@@ -16,6 +16,11 @@ import {
   Loader2,
   ChevronLeft,
   Settings2,
+  PanelLeft,
+  PanelRight,
+  Code2,
+  Eye,
+  Layers,
 } from "lucide-react";
 import BlockEditor from "@/components/editor/BlockEditor";
 import MarkdownPreview from "@/components/editor/MarkdownPreview";
@@ -24,7 +29,6 @@ import { sectionsToMarkdown } from "@/lib/readme-generator";
 import type { RepoAnalysis } from "@/lib/github";
 
 type Step = "input" | "analyzing" | "editing";
-type Tab = "editor" | "preview" | "raw";
 
 const TONES: { value: Tone; label: string; description: string }[] = [
   { value: "professional", label: "Professional", description: "Clear and authoritative" },
@@ -42,22 +46,61 @@ const LOADING_MESSAGES = [
   "Minting your fresh README...",
 ];
 
+function PanelToggle({
+  active,
+  onClick,
+  icon: Icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ElementType;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={`${active ? "Hide" : "Show"} ${label}`}
+      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs transition-all ${
+        active
+          ? "bg-[var(--surface-2)] text-[var(--fg)] border border-[var(--border-strong)]"
+          : "text-[var(--muted)] hover:text-[var(--fg)] border border-transparent"
+      }`}
+    >
+      <Icon size={12} />
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  );
+}
+
 function GenerateContent() {
   const searchParams = useSearchParams();
   const initialUrl = searchParams.get("repo") || "";
 
   const [step, setStep] = useState<Step>("input");
   const [url, setUrl] = useState(initialUrl);
-  const [tab, setTab] = useState<Tab>("editor");
   const [tone, setTone] = useState<Tone>("professional");
   const [showSettings, setShowSettings] = useState(false);
+
+  // Panel visibility
+  const [showBlocks, setShowBlocks] = useState(true);
+  const [showRaw, setShowRaw] = useState(true);
+  const [showPreview, setShowPreview] = useState(true);
 
   const [analysis, setAnalysis] = useState<RepoAnalysis | null>(null);
   const [sections, setSections] = useState<ReadmeSection[]>([]);
   const [markdown, setMarkdown] = useState("");
+  const [rawEdited, setRawEdited] = useState(false); // true if user manually edited raw
   const [error, setError] = useState("");
   const [loadingMsg, setLoadingMsg] = useState(LOADING_MESSAGES[0]);
   const [copied, setCopied] = useState(false);
+
+  // Keep raw in sync with sections unless user manually edited it
+  useEffect(() => {
+    if (sections.length > 0 && !rawEdited) {
+      setMarkdown(sectionsToMarkdown(sections));
+    }
+  }, [sections, rawEdited]);
 
   // Cycle loading messages
   useEffect(() => {
@@ -70,19 +113,10 @@ function GenerateContent() {
     return () => clearInterval(interval);
   }, [step]);
 
-  // Update markdown when sections change
+  // Auto-start if URL provided
   useEffect(() => {
-    if (sections.length > 0) {
-      setMarkdown(sectionsToMarkdown(sections));
-    }
-  }, [sections]);
-
-  // Auto-start if URL is provided
-  useEffect(() => {
-    if (initialUrl) {
-      handleGenerate(initialUrl);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (initialUrl) handleGenerate(initialUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleGenerate = async (repoUrl?: string) => {
@@ -90,60 +124,52 @@ function GenerateContent() {
     if (!targetUrl.trim()) return;
 
     setError("");
+    setRawEdited(false);
     setStep("analyzing");
 
     try {
-      // Step 1: Analyze repo
       const analyzeRes = await fetch("/api/analyze-repo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: targetUrl }),
       });
-
       if (!analyzeRes.ok) {
-        const data = await analyzeRes.json();
-        throw new Error(data.error || "Failed to analyze repository");
+        const d = await analyzeRes.json();
+        throw new Error(d.error || "Failed to analyze repository");
       }
-
       const { analysis: repoAnalysis } = await analyzeRes.json();
       setAnalysis(repoAnalysis);
 
-      // Step 2: Generate README
       const generateRes = await fetch("/api/generate-readme", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ analysis: repoAnalysis, tone }),
       });
-
       if (!generateRes.ok) {
-        const data = await generateRes.json();
-        throw new Error(data.error || "Failed to generate README");
+        const d = await generateRes.json();
+        throw new Error(d.error || "Failed to generate README");
       }
-
       const { sections: newSections, markdown: newMarkdown } = await generateRes.json();
       setSections(newSections);
       setMarkdown(newMarkdown);
       setStep("editing");
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Something went wrong";
-      setError(message);
+      setError(err instanceof Error ? err.message : "Something went wrong");
       setStep("input");
     }
   };
 
   const handleRegenerate = async () => {
     if (!analysis) return;
+    setRawEdited(false);
     setStep("analyzing");
-
     try {
-      const generateRes = await fetch("/api/generate-readme", {
+      const res = await fetch("/api/generate-readme", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ analysis, tone }),
       });
-
-      const { sections: newSections, markdown: newMarkdown } = await generateRes.json();
-      // Preserve locked sections
+      const { sections: newSections } = await res.json();
       const merged = newSections.map((s: ReadmeSection) => {
         const existing = sections.find((e) => e.id === s.id);
         return existing?.locked ? existing : s;
@@ -156,6 +182,11 @@ function GenerateContent() {
     }
   };
 
+  const handleRawChange = (value: string) => {
+    setMarkdown(value);
+    setRawEdited(true);
+  };
+
   const handleCopy = async () => {
     await navigator.clipboard.writeText(markdown);
     setCopied(true);
@@ -164,100 +195,95 @@ function GenerateContent() {
 
   const handleDownload = () => {
     const blob = new Blob([markdown], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
+    a.href = URL.createObjectURL(blob);
     a.download = "README.md";
     a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleDownloadHtml = () => {
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>${analysis?.metadata.name || "README"}</title>
-  <style>
-    body { font-family: -apple-system, sans-serif; max-width: 900px; margin: 0 auto; padding: 2rem; background: #0d1117; color: #c9d1d9; }
-    h1,h2,h3 { color: #f0f6fc; }
-    code { background: #161b22; padding: 0.2em 0.4em; border-radius: 4px; color: #79c0ff; }
-    pre { background: #161b22; padding: 1rem; border-radius: 8px; overflow-x: auto; }
-    a { color: #58a6ff; }
-    table { border-collapse: collapse; width: 100%; }
-    th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid #30363d; }
-    th { background: #161b22; }
-    blockquote { border-left: 3px solid #30363d; padding-left: 1rem; color: #8b949e; }
-  </style>
-</head>
-<body>
-  <pre>${markdown}</pre>
-</body>
-</html>`;
+    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>body{font-family:system-ui,sans-serif;max-width:860px;margin:0 auto;padding:2rem;background:#0d1117;color:#c9d1d9}h1,h2,h3{color:#f0f6fc}code{background:#161b22;padding:.2em .4em;border-radius:4px;color:#79c0ff}pre{background:#161b22;padding:1rem;border-radius:8px;overflow-x:auto}a{color:#58a6ff}table{border-collapse:collapse;width:100%}th,td{padding:.5rem .75rem;border-bottom:1px solid #30363d}th{background:#161b22}blockquote{border-left:3px solid #30363d;padding-left:1rem;color:#8b949e}</style></head><body><pre style="white-space:pre-wrap">${markdown.replace(/</g, "&lt;")}</pre></body></html>`;
     const blob = new Blob([html], { type: "text/html" });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
+    a.href = URL.createObjectURL(blob);
     a.download = "README.html";
     a.click();
-    URL.revokeObjectURL(url);
   };
 
+  const visiblePanelCount = [showBlocks, showRaw, showPreview].filter(Boolean).length;
+
   return (
-    <div className="min-h-screen bg-[var(--background)] flex flex-col">
-      {/* Header */}
-      <header className="border-b border-[var(--border)] px-4 h-14 flex items-center gap-4 bg-[var(--bg)] flex-shrink-0">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="w-6 h-6 rounded bg-[var(--accent)] flex items-center justify-center flex-shrink-0">
-            <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+    <div className="min-h-screen bg-[var(--bg)] flex flex-col" style={{ fontFamily: "var(--font-sans)" }}>
+
+      {/* Top bar */}
+      <header className="border-b border-[var(--border)] h-11 flex items-center gap-3 px-3 flex-shrink-0 bg-[var(--surface)]">
+        {/* Logo */}
+        <Link href="/" className="flex items-center gap-2 flex-shrink-0">
+          <div className="w-5 h-5 rounded bg-[var(--accent)] flex items-center justify-center">
+            <svg width="9" height="9" viewBox="0 0 12 12" fill="none">
               <path d="M6 1L2 4V8L6 11L10 8V4L6 1Z" fill="black" />
             </svg>
           </div>
-          <span className="text-[var(--fg)] font-semibold text-sm tracking-tight hidden sm:block">DocMint</span>
+          <span className="text-xs font-semibold text-[var(--fg)] hidden sm:block">DocMint</span>
         </Link>
 
-        <div className="h-5 w-px bg-[var(--border)]" />
+        <div className="w-px h-4 bg-[var(--border)]" />
 
+        {/* Repo name */}
         {step === "editing" && analysis && (
-          <>
-            <span className="text-sm text-[var(--muted)] hidden sm:block">
-              {analysis.metadata.fullName}
-            </span>
-            <div className="ml-auto flex items-center gap-2">
+          <span className="text-xs text-[var(--muted)] font-mono truncate max-w-[180px]">
+            {analysis.metadata.fullName}
+          </span>
+        )}
+
+        {/* Panel toggles — center */}
+        {step === "editing" && (
+          <div className="flex items-center gap-1 mx-auto">
+            <PanelToggle active={showBlocks} onClick={() => setShowBlocks(v => !v)} icon={Layers} label="Sections" />
+            <PanelToggle active={showRaw} onClick={() => setShowRaw(v => !v)} icon={Code2} label="Editor" />
+            <PanelToggle active={showPreview} onClick={() => setShowPreview(v => !v)} icon={Eye} label="Preview" />
+          </div>
+        )}
+
+        {/* Actions */}
+        <div className="ml-auto flex items-center gap-1.5">
+          {step === "editing" && (
+            <>
               <button
-                onClick={() => setShowSettings(!showSettings)}
-                className="p-2 rounded-lg text-[var(--muted)] hover:text-white hover:bg-white/5 transition-colors"
+                onClick={() => setShowSettings(v => !v)}
+                className={`p-1.5 rounded text-[var(--muted)] hover:text-[var(--fg)] transition-colors ${showSettings ? "bg-[var(--surface-2)] text-[var(--fg)]" : ""}`}
                 title="Settings"
               >
-                <Settings2 size={16} />
+                <Settings2 size={14} />
               </button>
+              <div className="w-px h-4 bg-[var(--border)]" />
               <button
                 onClick={handleRegenerate}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors border border-[var(--border)]"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors border border-[var(--border)] hover:border-[var(--border-strong)]"
               >
-                <RefreshCw size={12} />
+                <RefreshCw size={11} />
                 Regenerate
               </button>
               <button
                 onClick={handleCopy}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors border border-[var(--border)]"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors border border-[var(--border)]"
               >
-                {copied ? <CheckCheck size={12} className="text-[var(--accent)]" /> : <Copy size={12} />}
-                {copied ? "Copied!" : "Copy"}
+                {copied ? <CheckCheck size={11} className="text-[var(--accent)]" /> : <Copy size={11} />}
+                {copied ? "Copied" : "Copy"}
               </button>
               <button
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-[var(--accent)] text-black font-semibold hover:opacity-90 transition-opacity"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs bg-[var(--accent)] text-black font-semibold hover:opacity-90 transition-opacity"
               >
-                <Download size={12} />
-                Export .md
+                <Download size={11} />
+                .md
               </button>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </header>
 
-      {/* Settings panel */}
+      {/* Settings drawer */}
       <AnimatePresence>
         {showSettings && step === "editing" && (
           <motion.div
@@ -266,42 +292,37 @@ function GenerateContent() {
             exit={{ height: 0, opacity: 0 }}
             className="overflow-hidden border-b border-[var(--border)] bg-[var(--surface)]"
           >
-            <div className="px-4 py-4 flex flex-wrap items-center gap-4">
-              <span className="text-xs text-[var(--muted)] font-medium">Tone:</span>
-              {TONES.map((t) => (
-                <button
-                  key={t.value}
-                  onClick={() => setTone(t.value)}
-                  className={`flex flex-col items-start px-4 py-2 rounded-lg border text-xs transition-all ${
-                    tone === t.value
-                      ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--accent)]"
-                      : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  <span className="font-semibold">{t.label}</span>
-                  <span className="opacity-70">{t.description}</span>
-                </button>
-              ))}
+            <div className="px-4 py-3 flex flex-wrap items-center gap-3">
+              <span className="text-xs text-[var(--muted)]">Tone</span>
+              <div className="flex gap-1.5">
+                {TONES.map((t) => (
+                  <button
+                    key={t.value}
+                    onClick={() => setTone(t.value)}
+                    className={`px-3 py-1.5 rounded text-xs transition-colors border ${
+                      tone === t.value
+                        ? "border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-dim)]"
+                        : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
               <div className="ml-auto flex items-center gap-2">
                 <button
                   onClick={handleDownloadHtml}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors border border-[var(--border)]"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-[var(--muted)] hover:text-[var(--fg)] border border-[var(--border)] transition-colors"
                 >
-                  <FileCode size={12} />
+                  <FileCode size={11} />
                   Export HTML
                 </button>
                 <button
-                  onClick={() => {
-                    setSections([]);
-                    setMarkdown("");
-                    setAnalysis(null);
-                    setStep("input");
-                    setUrl("");
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors"
+                  onClick={() => { setSections([]); setMarkdown(""); setAnalysis(null); setStep("input"); setUrl(""); }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-[var(--muted)] hover:text-[var(--fg)] transition-colors"
                 >
-                  <ChevronLeft size={12} />
-                  New Repo
+                  <ChevronLeft size={11} />
+                  New repo
                 </button>
               </div>
             </div>
@@ -309,65 +330,60 @@ function GenerateContent() {
         )}
       </AnimatePresence>
 
-      {/* Main content */}
-      <div className="flex-1 flex flex-col">
+      {/* Body */}
+      <div className="flex-1 flex flex-col min-h-0">
         <AnimatePresence mode="wait">
-          {/* Input step */}
+
+          {/* ── Input ── */}
           {step === "input" && (
             <motion.div
               key="input"
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="flex-1 flex items-center justify-center p-4"
+              exit={{ opacity: 0 }}
+              className="flex-1 flex items-center justify-center p-6"
             >
-              <div className="w-full max-w-xl text-center">
-                <div className="w-10 h-10 rounded-lg bg-[var(--accent)] flex items-center justify-center mx-auto mb-8">
-                  <svg width="16" height="16" viewBox="0 0 12 12" fill="none">
+              <div className="w-full max-w-lg">
+                <div className="w-9 h-9 rounded-lg bg-[var(--accent)] flex items-center justify-center mb-6">
+                  <svg width="14" height="14" viewBox="0 0 12 12" fill="none">
                     <path d="M6 1L2 4V8L6 11L10 8V4L6 1Z" fill="black" />
                   </svg>
                 </div>
-                <h1 className="text-3xl font-bold tracking-tight text-[var(--fg)] mb-3">
-                  Paste your repo. Get mint docs.
-                </h1>
-                <p className="text-[var(--muted)] text-sm mb-8">
-                  Supports any public GitHub repository. Private repos require a GitHub token.
+                <h1 className="text-2xl font-bold tracking-tight mb-2">Paste your repo.</h1>
+                <p className="text-sm text-[var(--muted)] mb-7">
+                  Works on any public GitHub repository.
                 </p>
 
                 {error && (
-                  <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-sm mb-6 text-left">
-                    <AlertCircle size={16} className="flex-shrink-0" />
+                  <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-red-500/8 border border-red-500/20 text-red-400 text-xs mb-5">
+                    <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
                     {error}
                   </div>
                 )}
 
-                <div className="space-y-3">
-                  <div className="relative">
-                    <GithubIcon
-                      size={16}
-                      className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
-                    />
+                <div className="flex gap-2 mb-4">
+                  <div className="relative flex-1">
+                    <GithubIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
                     <input
                       type="text"
                       value={url}
                       onChange={(e) => setUrl(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && handleGenerate()}
-                      placeholder="https://github.com/owner/repository"
-                      className="w-full pl-10 pr-4 py-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--fg)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--border-strong)] transition-colors text-sm font-mono"
+                      placeholder="https://github.com/owner/repo"
+                      className="w-full pl-8 pr-3 py-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--fg)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--border-strong)] text-sm font-mono transition-colors"
                     />
                   </div>
-
                   <button
                     onClick={() => handleGenerate()}
                     disabled={!url.trim()}
-                    className="w-full py-3 rounded-lg bg-[var(--accent)] text-black font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="px-4 py-2.5 rounded-lg bg-[var(--accent)] text-black font-semibold text-sm flex items-center gap-1.5 hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                   >
-                    Mint My README
-                    <ArrowRight size={16} />
+                    Mint
+                    <ArrowRight size={13} strokeWidth={2.5} />
                   </button>
                 </div>
 
-                <div className="mt-8 grid grid-cols-3 gap-3">
+                <div className="flex gap-2">
                   {[
                     ["vercel/next.js", "https://github.com/vercel/next.js"],
                     ["tailwindlabs/tailwindcss", "https://github.com/tailwindlabs/tailwindcss"],
@@ -376,7 +392,7 @@ function GenerateContent() {
                     <button
                       key={label}
                       onClick={() => setUrl(link)}
-                      className="text-xs px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)] hover:border-[var(--border-strong)] transition-all truncate font-mono"
+                      className="flex-1 min-w-0 text-xs px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--fg)] hover:border-[var(--border-strong)] transition-all truncate font-mono"
                     >
                       {label}
                     </button>
@@ -386,116 +402,132 @@ function GenerateContent() {
             </motion.div>
           )}
 
-          {/* Analyzing step */}
+          {/* ── Analyzing ── */}
           {step === "analyzing" && (
             <motion.div
               key="analyzing"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex-1 flex items-center justify-center p-4"
+              className="flex-1 flex items-center justify-center"
             >
               <div className="text-center">
-                <div className="w-10 h-10 rounded-lg bg-[var(--accent)] flex items-center justify-center mx-auto mb-8">
-                  <svg width="16" height="16" viewBox="0 0 12 12" fill="none">
-                    <path d="M6 1L2 4V8L6 11L10 8V4L6 1Z" fill="black" />
-                  </svg>
-                </div>
-                <Loader2 size={18} className="text-[var(--muted)] animate-spin mx-auto mb-4" />
+                <Loader2 size={20} className="text-[var(--accent)] animate-spin mx-auto mb-5" />
                 <AnimatePresence mode="wait">
                   <motion.p
                     key={loadingMsg}
-                    initial={{ opacity: 0, y: 10 }}
+                    initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="text-[var(--muted)] text-lg"
+                    exit={{ opacity: 0, y: -6 }}
+                    className="text-sm text-[var(--muted)]"
                   >
                     {loadingMsg}
                   </motion.p>
                 </AnimatePresence>
-                <p className="text-[var(--muted)] text-sm mt-2 opacity-50">This takes about 5-15 seconds</p>
               </div>
             </motion.div>
           )}
 
-          {/* Editing step */}
+          {/* ── Editing — 3-panel layout ── */}
           {step === "editing" && (
             <motion.div
               key="editing"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="flex-1 flex flex-col lg:flex-row overflow-hidden"
+              className="flex-1 flex overflow-hidden min-h-0"
             >
-              {/* Left panel: Block Editor */}
-              <div className="w-full lg:w-80 xl:w-96 border-b lg:border-b-0 lg:border-r border-[var(--border)] flex flex-col">
-                <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">Sections</span>
-                  <span className="text-xs text-[var(--muted)]">
-                    {sections.filter((s) => s.enabled).length}/{sections.length} active
-                  </span>
-                </div>
-                <div className="flex-1 overflow-y-auto p-3">
-                  <BlockEditor sections={sections} onChange={setSections} />
-                </div>
-              </div>
 
-              {/* Right panel: Preview */}
-              <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                {/* Tabs */}
-                <div className="border-b border-[var(--border)] px-4 flex items-center gap-1 flex-shrink-0">
-                  {(["editor", "preview", "raw"] as Tab[]).map((t) => (
-                    <button
-                      key={t}
-                      onClick={() => setTab(t)}
-                      className={`px-4 py-3 text-xs font-medium capitalize border-b-2 -mb-px transition-all ${
-                        tab === t
-                          ? "border-[var(--fg)] text-[var(--fg)]"
-                          : "border-transparent text-[var(--muted)] hover:text-[var(--fg)]"
-                      }`}
-                    >
-                      {t === "editor" ? "Visual Preview" : t === "preview" ? "Rendered" : "Raw Markdown"}
-                    </button>
-                  ))}
-                </div>
+              {/* Panel 1 — Sections */}
+              <AnimatePresence initial={false}>
+                {showBlocks && (
+                  <motion.div
+                    initial={{ width: 0, opacity: 0 }}
+                    animate={{ width: visiblePanelCount === 1 ? "100%" : "260px", opacity: 1 }}
+                    exit={{ width: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: "easeInOut" }}
+                    className="flex-shrink-0 border-r border-[var(--border)] flex flex-col overflow-hidden"
+                    style={{ minWidth: showBlocks && visiblePanelCount === 1 ? "100%" : undefined }}
+                  >
+                    <div className="h-9 border-b border-[var(--border)] flex items-center justify-between px-3 flex-shrink-0 bg-[var(--surface)]">
+                      <span className="text-[10px] font-semibold text-[var(--muted)] uppercase tracking-widest">Sections</span>
+                      <span className="text-[10px] text-[var(--muted)]">
+                        {sections.filter((s) => s.enabled).length}/{sections.length}
+                      </span>
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-2">
+                      <BlockEditor sections={sections} onChange={setSections} />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-                <div className="flex-1 overflow-y-auto p-6">
-                  {tab === "editor" && (
-                    <div className="max-w-3xl mx-auto">
-                      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-                        <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--border)]">
-                          <div className="flex gap-1.5">
-                            <div className="w-3 h-3 rounded-full bg-red-500/60" />
-                            <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
-                            <div className="w-3 h-3 rounded-full bg-green-500/60" />
+              {/* Panel 2 — Raw editor */}
+              <AnimatePresence initial={false}>
+                {showRaw && (
+                  <motion.div
+                    initial={{ opacity: 0, scaleX: 0.97 }}
+                    animate={{ opacity: 1, scaleX: 1 }}
+                    exit={{ opacity: 0, scaleX: 0.97 }}
+                    transition={{ duration: 0.15 }}
+                    className="flex-1 flex flex-col overflow-hidden border-r border-[var(--border)] min-w-0"
+                  >
+                    <div className="h-9 border-b border-[var(--border)] flex items-center gap-2 px-3 flex-shrink-0 bg-[var(--surface)]">
+                      <div className="flex gap-1.5">
+                        <div className="w-2.5 h-2.5 rounded-full bg-[#ff5f57]" />
+                        <div className="w-2.5 h-2.5 rounded-full bg-[#febc2e]" />
+                        <div className="w-2.5 h-2.5 rounded-full bg-[#28c840]" />
+                      </div>
+                      <span className="text-[10px] text-[var(--muted)] font-mono">README.md</span>
+                      {rawEdited && (
+                        <span className="ml-auto text-[10px] text-[var(--muted)] italic">unsaved edits</span>
+                      )}
+                    </div>
+                    <div className="flex flex-1 min-h-0 overflow-hidden">
+                      {/* Line numbers */}
+                      <div className="flex-shrink-0 w-10 bg-[var(--bg)] border-r border-[var(--border)] overflow-hidden select-none py-3">
+                        {markdown.split("\n").map((_, i) => (
+                          <div key={i} className="text-[10px] text-[var(--muted-2)] font-mono text-right pr-2.5 leading-[1.6rem]">
+                            {i + 1}
                           </div>
-                          <span className="text-xs text-[var(--muted)] font-mono">README.md</span>
-                          <div className="ml-auto flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-                            <span className="text-xs text-[var(--muted)]">Live</span>
-                          </div>
-                        </div>
-                        <div className="p-6">
-                          <MarkdownPreview content={markdown} />
-                        </div>
+                        ))}
+                      </div>
+                      <textarea
+                        value={markdown}
+                        onChange={(e) => handleRawChange(e.target.value)}
+                        className="flex-1 bg-[var(--bg)] text-[var(--muted)] text-xs font-mono leading-[1.6rem] p-3 resize-none focus:outline-none min-w-0"
+                        spellCheck={false}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Panel 3 — Preview */}
+              <AnimatePresence initial={false}>
+                {showPreview && (
+                  <motion.div
+                    initial={{ opacity: 0, scaleX: 0.97 }}
+                    animate={{ opacity: 1, scaleX: 1 }}
+                    exit={{ opacity: 0, scaleX: 0.97 }}
+                    transition={{ duration: 0.15 }}
+                    className="flex-1 flex flex-col overflow-hidden min-w-0"
+                  >
+                    <div className="h-9 border-b border-[var(--border)] flex items-center gap-2 px-3 flex-shrink-0 bg-[var(--surface)]">
+                      <span className="text-[10px] text-[var(--muted)] font-mono">Preview</span>
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                        <span className="text-[10px] text-[var(--muted)]">Live</span>
                       </div>
                     </div>
-                  )}
-
-                  {tab === "preview" && (
-                    <div className="max-w-3xl mx-auto">
-                      <MarkdownPreview content={markdown} />
+                    <div className="flex-1 overflow-y-auto px-7 py-6">
+                      <div className="max-w-2xl">
+                        <MarkdownPreview content={markdown} />
+                      </div>
                     </div>
-                  )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-                  {tab === "raw" && (
-                    <div className="max-w-3xl mx-auto">
-                      <pre className="text-xs font-mono text-[var(--muted)] whitespace-pre-wrap leading-relaxed bg-[var(--surface)] p-6 rounded-xl border border-[var(--border)]">
-                        {markdown}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -506,11 +538,13 @@ function GenerateContent() {
 
 export default function GeneratePage() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen bg-[var(--background)] flex items-center justify-center">
-        <Loader2 size={24} className="text-[var(--mint)] animate-spin" />
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[var(--bg)] flex items-center justify-center">
+          <Loader2 size={18} className="text-[var(--accent)] animate-spin" />
+        </div>
+      }
+    >
       <GenerateContent />
     </Suspense>
   );

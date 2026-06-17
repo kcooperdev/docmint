@@ -89,7 +89,7 @@ function BlockItem({
       )}
     >
       {/* Header */}
-      <div className="flex items-center gap-3 px-4 py-3">
+      <div className="flex items-center gap-2 px-3 py-2.5">
         {/* Drag handle */}
         <button
           {...attributes}
@@ -106,7 +106,7 @@ function BlockItem({
         {/* Title */}
         <span
           className={cn(
-            "flex-1 text-sm",
+            "flex-1 text-xs truncate",
             section.enabled ? "text-[var(--fg)]" : "text-[var(--muted)]"
           )}
         >
@@ -163,9 +163,9 @@ function BlockItem({
         </div>
       </div>
 
-      {/* Expanded content / editor */}
+        {/* Expanded content / editor */}
       {(expanded || editing) && (
-        <div className="border-t border-[var(--border)] p-4">
+        <div className="border-t border-[var(--border)] p-3">
           {editing ? (
             <div className="space-y-3">
               <textarea

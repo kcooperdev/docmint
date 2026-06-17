@@ -258,18 +258,80 @@ function generateApiDocs(analysis: RepoAnalysis): string {
   return `| Endpoint | Description |\n|----------|-------------|\n${rows}`;
 }
 
+function generateFeatures(analysis: RepoAnalysis): string {
+  const { techStack, hasDocker, hasCICD, apiRoutes, metadata } = analysis;
+  const stack = curateTechStack(analysis);
+  const isWeb = stack.some((t) => ["Next.js", "React", "Vue", "SvelteKit"].includes(t));
+  const isApi = apiRoutes.length > 0;
+  const primary = stack[0] || metadata.language || "modern tooling";
+
+  const items: string[] = [];
+
+  if (isWeb) items.push(`Works in the browser — no native dependencies required`);
+  if (isApi) items.push(`REST API with ${apiRoutes.length} endpoint${apiRoutes.length !== 1 ? "s" : ""}`);
+  if (hasDocker) items.push(`Docker support for consistent local and production environments`);
+  if (hasCICD) items.push(`CI/CD pipeline via GitHub Actions`);
+  if (stack.includes("TypeScript") || metadata.language === "TypeScript") {
+    items.push(`Written in TypeScript with strict type checking throughout`);
+  }
+  if (stack.includes("Prisma") || stack.includes("Drizzle")) {
+    items.push(`Type-safe database access with automatic migrations`);
+  }
+
+  // Fill with generic-but-accurate items based on what we know
+  if (items.length < 4) {
+    items.push(`Built with ${primary}`);
+    if (metadata.license) items.push(`Open source under the ${metadata.license} license`);
+    items.push(`Single command setup — clone, install, run`);
+  }
+
+  return items.slice(0, 6).map((i) => `- ${i}`).join("\n");
+}
+
+function generateRoadmap(analysis: RepoAnalysis): string {
+  return `- [ ] Add your planned features here\n- [ ] Improve test coverage\n- [ ] Write full API documentation\n- [ ] Publish to npm / PyPI / crates.io`;
+}
+
+function generateFaq(analysis: RepoAnalysis): string {
+  const { metadata } = analysis;
+  return `**Q: Does this work with private repositories?**\nA: Not currently. Private repo support requires OAuth authentication, which is on the roadmap.\n\n**Q: How do I report a bug?**\nA: Open an issue on [GitHub](https://github.com/${metadata.fullName}/issues) with a clear description and steps to reproduce.`;
+}
+
+function generateAcknowledgements(analysis: RepoAnalysis): string {
+  const stack = curateTechStack(analysis);
+  if (stack.length === 0) return `Add any libraries, tools, or people you'd like to credit here.`;
+  return stack
+    .slice(0, 4)
+    .map((t) => `- [${t}](https://google.com/search?q=${encodeURIComponent(t)}) — ${TECH_DESCRIPTIONS[t] || "dependency"}`)
+    .join("\n");
+}
+
+function generateChangelog(analysis: RepoAnalysis): string {
+  return `See [CHANGELOG.md](CHANGELOG.md) for a full history of changes.`;
+}
+
+function generateRelatedProjects(analysis: RepoAnalysis): string {
+  return `Add links to similar or complementary projects here.`;
+}
+
+function generateSupport(analysis: RepoAnalysis): string {
+  const { metadata } = analysis;
+  return `If you run into a problem, [open an issue](https://github.com/${metadata.fullName}/issues) on GitHub.\n\nFor questions or general discussion, feel free to reach out via the repository's Discussions tab.`;
+}
+
 export function generateReadmeSections(analysis: RepoAnalysis, tone: Tone): ReadmeSection[] {
   const { metadata } = analysis;
   const screenshot = generateScreenshotSection(analysis);
   const apiDocs = generateApiDocs(analysis);
-  const envVars = generateEnvVars(analysis);
+  const envVarsContent = generateEnvVars(analysis);
+  const hasScreenshot = !!screenshot;
 
   const sections: ReadmeSection[] = [
     {
       id: "title",
       type: "title",
-      title: "Title",
-      content: `# ${metadata.name}\n\n${generateBadges(analysis)}${screenshot ? `\n\n${screenshot}` : ""}`,
+      title: "Title & Badges",
+      content: `# ${metadata.name}\n\n${generateBadges(analysis)}`,
       locked: false,
       enabled: true,
     },
@@ -278,6 +340,24 @@ export function generateReadmeSections(analysis: RepoAnalysis, tone: Tone): Read
       type: "overview",
       title: "Overview",
       content: generateOverview(analysis, tone),
+      locked: false,
+      enabled: true,
+    },
+    {
+      id: "screenshot",
+      type: "screenshot",
+      title: "Screenshot / Demo",
+      content: hasScreenshot
+        ? screenshot!
+        : `<!-- Add a screenshot or demo GIF here -->\n\n![${metadata.name} screenshot]()\n\n> Replace the image path above with a screenshot of your project.`,
+      locked: false,
+      enabled: hasScreenshot,
+    },
+    {
+      id: "features",
+      type: "features",
+      title: "Features",
+      content: generateFeatures(analysis),
       locked: false,
       enabled: true,
     },
@@ -298,6 +378,22 @@ export function generateReadmeSections(analysis: RepoAnalysis, tone: Tone): Read
       enabled: true,
     },
     {
+      id: "env",
+      type: "env",
+      title: "Environment Variables",
+      content: envVarsContent || `| Variable | Description | Required |\n|----------|-------------|:--------:|\n| \`YOUR_VAR\` | | |`,
+      locked: false,
+      enabled: analysis.envVars.length > 0,
+    },
+    {
+      id: "api",
+      type: "api",
+      title: "API Reference",
+      content: apiDocs || `| Endpoint | Method | Description |\n|----------|--------|-------------|\n| \`/api/example\` | \`GET\` | |`,
+      locked: false,
+      enabled: analysis.apiRoutes.length > 0,
+    },
+    {
       id: "tech-stack",
       type: "tech-stack",
       title: "Tech Stack",
@@ -305,42 +401,30 @@ export function generateReadmeSections(analysis: RepoAnalysis, tone: Tone): Read
       locked: false,
       enabled: true,
     },
-    ...(analysis.folderStructure
-      ? [
-          {
-            id: "folder-structure",
-            type: "folder-structure",
-            title: "Project Structure",
-            content: `\`\`\`\n${analysis.folderStructure}\n\`\`\``,
-            locked: false,
-            enabled: false,
-          },
-        ]
-      : []),
-    ...(apiDocs
-      ? [
-          {
-            id: "api",
-            type: "api",
-            title: "API Reference",
-            content: apiDocs,
-            locked: false,
-            enabled: analysis.apiRoutes.length > 0,
-          },
-        ]
-      : []),
-    ...(envVars
-      ? [
-          {
-            id: "env",
-            type: "env",
-            title: "Environment Variables",
-            content: envVars,
-            locked: false,
-            enabled: analysis.envVars.length > 0,
-          },
-        ]
-      : []),
+    {
+      id: "folder-structure",
+      type: "folder-structure",
+      title: "Project Structure",
+      content: `\`\`\`\n${analysis.folderStructure || "."}\n\`\`\``,
+      locked: false,
+      enabled: false,
+    },
+    {
+      id: "roadmap",
+      type: "roadmap",
+      title: "Roadmap",
+      content: generateRoadmap(analysis),
+      locked: false,
+      enabled: false,
+    },
+    {
+      id: "faq",
+      type: "faq",
+      title: "FAQ",
+      content: generateFaq(analysis),
+      locked: false,
+      enabled: false,
+    },
     {
       id: "contributing",
       type: "contributing",
@@ -351,6 +435,38 @@ export function generateReadmeSections(analysis: RepoAnalysis, tone: Tone): Read
           : `Contributions are welcome. To get started:\n\n1. Fork the repository\n2. Create a feature branch: \`git checkout -b feature/your-feature\`\n3. Commit your changes: \`git commit -m 'Add your feature'\`\n4. Push and open a pull request\n\nPlease make sure your changes pass any existing tests before submitting.`,
       locked: false,
       enabled: true,
+    },
+    {
+      id: "acknowledgements",
+      type: "acknowledgements",
+      title: "Acknowledgements",
+      content: generateAcknowledgements(analysis),
+      locked: false,
+      enabled: false,
+    },
+    {
+      id: "related",
+      type: "related",
+      title: "Related Projects",
+      content: generateRelatedProjects(analysis),
+      locked: false,
+      enabled: false,
+    },
+    {
+      id: "changelog",
+      type: "changelog",
+      title: "Changelog",
+      content: generateChangelog(analysis),
+      locked: false,
+      enabled: false,
+    },
+    {
+      id: "support",
+      type: "support",
+      title: "Support",
+      content: generateSupport(analysis),
+      locked: false,
+      enabled: false,
     },
     {
       id: "license",
